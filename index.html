@@ -1,0 +1,2203 @@
+<!doctype html>
+<!--
+  Food Diary: medium-fidelity prototype
+  CPS613 Human-Computer Interaction, Assignment 4, Group 19 (TMU, Fall 2026)
+
+  A student redesign of food logging in MyFitnessPal. It is a single,
+  self-contained page: the HTML shell is short, the CSS styles the phone
+  layout, and the JavaScript at the bottom draws every screen.
+
+  How it works, in short:
+    - All data (foods, goals, the day's diary) lives in JavaScript variables.
+      Nothing is saved; reloading the page starts again.
+    - Each "screen" is a function (vDiary, vSearch, vDetails, ...) that builds
+      HTML as a string and puts it inside <main>.
+    - A small navigation stack (nav.stack) remembers which screen is open,
+      so Back works like it does in a phone app.
+    - One click listener on the phone frame handles every button, using
+      data-* attributes to know what was tapped (event delegation).
+
+  Tasks tested (from A3):
+    1. Log 180 g chicken + 120 g rice to Dinner, read macros left.
+    2. Log a verified lentil soup to Lunch, read fibre and iron.
+    3. Restore the removed oatmeal to Breakfast without a duplicate.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#14532d" />
+    <title>Food Diary – Group 19 medium-fidelity prototype</title>
+    <style>
+      /* Colours and fonts used everywhere (CSS custom properties) */
+      :root {
+        --bg: #f4f6f5;
+        --card: #ffffff;
+        --ink: #16201b;
+        --muted: #55635c;
+        --line: #dce3df;
+        --brand: #1f7a4d;
+        --brand-dk: #14532d;
+        --brand-soft: #e3f2ea;
+        --ver: #0b6b3a;
+        --ver-soft: #ddf3e6;
+        --user: #6b5a00;
+        --user-soft: #fbf1cc;
+        --danger: #b42318;
+        --danger-soft: #fde7e4;
+        --warn: #8a4b00;
+        --warn-soft: #fff1dc;
+        --p: #2f6fdb;
+        --c: #c77700;
+        --f: #a23cb8;
+        --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      body {
+        background: #dde4e0;
+        font-family: var(--font);
+        color: var(--ink);
+        -webkit-text-size-adjust: 100%;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+      }
+      :focus-visible {
+        outline: 3px solid #2f6fdb;
+        outline-offset: 2px;
+      }
+
+      /* Phone frame: full screen on a phone, a framed phone on a laptop */
+      .phone {
+        position: relative;
+        max-width: 430px;
+        height: 100vh;
+        height: 100dvh;
+        margin: 0 auto;
+        background: var(--bg);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      @media (min-width: 600px) {
+        body {
+          padding: 24px 0;
+        }
+        .phone {
+          height: min(900px, calc(100dvh - 48px));
+          border-radius: 36px;
+          border: 10px solid #111;
+          box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
+        }
+      }
+
+      /* Top bar (screen title and Back button) */
+      header.bar {
+        flex: none;
+        background: var(--brand-dk);
+        color: #fff;
+        padding: calc(10px + env(safe-area-inset-top)) 12px 10px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 56px;
+      }
+      header.bar h1 {
+        font-size: 18px;
+        font-weight: 600;
+        margin: 0;
+        flex: 1;
+        text-align: center;
+      }
+      .iconbtn {
+        background: none;
+        border: 0;
+        color: inherit;
+        width: 44px;
+        height: 44px;
+        border-radius: 10px;
+        display: grid;
+        place-items: center;
+        flex: none;
+      }
+      .iconbtn:hover {
+        background: rgba(255, 255, 255, 0.12);
+      }
+      .iconbtn svg {
+        width: 24px;
+        height: 24px;
+      }
+      .spacer {
+        width: 44px;
+        flex: none;
+      }
+      main {
+        flex: 1;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        padding: 12px 12px 20px;
+      }
+
+      /* Bottom navigation bar */
+      nav.tabs {
+        flex: none;
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        background: #fff;
+        border-top: 1px solid var(--line);
+        padding-bottom: env(safe-area-inset-bottom);
+      }
+      nav.tabs button {
+        background: none;
+        border: 0;
+        padding: 8px 0 10px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 3px;
+        font-size: 12px;
+        color: var(--muted);
+        min-height: 56px;
+      }
+      nav.tabs button svg {
+        width: 24px;
+        height: 24px;
+      }
+      nav.tabs button[aria-current="page"] {
+        color: var(--brand);
+        font-weight: 600;
+      }
+
+      /* Cards, buttons and small text */
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 14px;
+        margin-bottom: 12px;
+      }
+      .datebar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin: 0 0 10px;
+      }
+      .datebar b {
+        font-size: 16px;
+      }
+      .small {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .btn {
+        border: 0;
+        border-radius: 12px;
+        padding: 12px 16px;
+        font-weight: 600;
+        min-height: 44px;
+      }
+      .btn.primary {
+        background: var(--brand);
+        color: #fff;
+      }
+      .btn.primary:disabled {
+        background: #9db8a8;
+        cursor: not-allowed;
+      }
+      .btn.ghost {
+        background: #fff;
+        border: 1px solid var(--line);
+        color: var(--ink);
+      }
+      .btn.danger {
+        background: #fff;
+        border: 1.5px solid var(--danger);
+        color: var(--danger);
+      }
+      .btn.block {
+        width: 100%;
+      }
+      .link {
+        background: none;
+        border: 0;
+        color: var(--brand);
+        font-weight: 600;
+        padding: 8px 4px;
+        min-height: 44px;
+      }
+      .track {
+        height: 7px;
+        background: #e6ece9;
+        border-radius: 99px;
+        overflow: hidden;
+        margin-top: 5px;
+      }
+      .track i {
+        display: block;
+        height: 100%;
+        border-radius: 99px;
+      }
+      .nutr {
+        display: flex;
+        gap: 10px;
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+        flex-wrap: wrap;
+      }
+      .pill {
+        background: var(--bg);
+        border-radius: 10px;
+        padding: 8px 10px;
+        font-size: 14px;
+        flex: 1;
+        min-width: 120px;
+      }
+      .pill b {
+        display: block;
+        font-size: 16px;
+      }
+      .deco {
+        width: 44px;
+        height: 44px;
+        display: grid;
+        place-items: center;
+        color: #b7c2bc;
+      }
+      .deco svg {
+        width: 22px;
+        height: 22px;
+      }
+
+      /* Diary: progress card at the top */
+      .prog {
+        padding: 12px 14px;
+      }
+      .pg-top {
+        display: flex;
+        justify-content: space-between;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .pg-more {
+        color: var(--brand);
+        font-weight: 600;
+      }
+      .pg-row {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 10px;
+        margin-top: 6px;
+      }
+      .mini .lbl {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .mini .val {
+        font-size: 17px;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+      .mini .val small {
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--muted);
+      }
+      .mini .val.over {
+        color: var(--danger);
+      }
+      .pg-nut {
+        font-size: 13px;
+        color: var(--muted);
+        margin-top: 10px;
+      }
+      .pg-nut b {
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .rr {
+        margin-top: 10px;
+        border-top: 1px solid var(--line);
+      }
+      .rr .removed {
+        margin-top: 6px;
+      }
+      .rr-toggle {
+        background: none;
+        border: 0;
+        color: var(--warn);
+        font-weight: 600;
+        font-size: 14px;
+        padding: 10px 2px 2px;
+        min-height: 40px;
+        width: 100%;
+        text-align: left;
+      }
+      .cardbtn {
+        width: 100%;
+        text-align: left;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 14px;
+        margin-bottom: 12px;
+        display: block;
+      }
+      .cardbtn:hover {
+        border-color: var(--brand);
+      }
+
+      /* Diary: meal cards and the Recently removed section */
+      .meal-h {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+      }
+      .meal-h h2 {
+        font-size: 17px;
+        margin: 0;
+      }
+      .meal-h .kcal {
+        font-size: 13px;
+        color: var(--muted);
+        margin-left: 6px;
+        font-weight: 500;
+      }
+      .add {
+        background: var(--brand-soft);
+        color: var(--brand-dk);
+        border: 0;
+        border-radius: 99px;
+        padding: 8px 14px;
+        font-weight: 600;
+        min-height: 40px;
+        white-space: nowrap;
+      }
+      .item {
+        width: 100%;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        background: none;
+        border: 0;
+        border-top: 1px solid var(--line);
+        padding: 11px 2px;
+        text-align: left;
+        min-height: 48px;
+      }
+      .item:first-of-type {
+        margin-top: 8px;
+      }
+      .item .nm {
+        font-weight: 500;
+      }
+      .item .sub {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .item .cal {
+        font-size: 14px;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+      .item.new {
+        animation: flash 2.2s ease;
+      }
+      @keyframes flash {
+        0%,
+        40% {
+          background: #e7f6ec;
+        }
+        100% {
+          background: transparent;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .item.new {
+          animation: none;
+          background: #e7f6ec;
+        }
+      }
+      .removed {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        background: var(--warn-soft);
+        border: 1px dashed #e3b46a;
+        border-radius: 10px;
+        padding: 8px 10px;
+        margin-top: 8px;
+        font-size: 14px;
+      }
+      .removed .restore {
+        background: #fff;
+        border: 1.5px solid var(--warn);
+        color: var(--warn);
+        border-radius: 99px;
+        padding: 6px 12px;
+        font-weight: 600;
+        min-height: 36px;
+      }
+      .empty {
+        color: var(--muted);
+        font-size: 14px;
+        padding: 8px 2px 2px;
+      }
+
+      /* Add food: search box, filter and results */
+      .searchbox {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        background: #fff;
+        border: 1.5px solid var(--line);
+        border-radius: 12px;
+        padding: 0 10px;
+      }
+      .searchbox:focus-within {
+        border-color: var(--brand);
+      }
+      .searchbox svg {
+        width: 20px;
+        height: 20px;
+        flex: none;
+        color: var(--muted);
+      }
+      .searchbox input {
+        flex: 1;
+        border: 0;
+        outline: 0;
+        padding: 12px 0;
+        font-size: 16px;
+        background: transparent;
+        min-width: 0;
+      }
+      .chips {
+        display: flex;
+        gap: 8px;
+        overflow-x: auto;
+        padding: 10px 0 4px;
+      }
+      .chip {
+        border: 1.5px solid var(--line);
+        background: #fff;
+        border-radius: 99px;
+        padding: 7px 12px;
+        font-size: 14px;
+        white-space: nowrap;
+        min-height: 36px;
+      }
+      .chip[aria-pressed="true"] {
+        background: var(--brand-dk);
+        border-color: var(--brand-dk);
+        color: #fff;
+      }
+      .sr-toggle {
+        background: none;
+        border: 0;
+        padding: 0;
+        min-height: 40px;
+        display: block;
+        width: 100%;
+        text-align: left;
+        font-family: inherit;
+        color: var(--warn);
+      }
+      .section-t {
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--muted);
+        margin: 16px 2px 6px;
+      }
+      .res {
+        width: 100%;
+        text-align: left;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 12px;
+        margin-bottom: 8px;
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+      }
+      .res:hover {
+        border-color: var(--brand);
+      }
+      .res .main {
+        flex: 1;
+        min-width: 0;
+      }
+      .res .nm {
+        font-weight: 600;
+      }
+      .res .det {
+        font-size: 13px;
+        color: var(--muted);
+        margin-top: 2px;
+      }
+      .res .cal {
+        font-size: 14px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 12px;
+        font-weight: 700;
+        border-radius: 6px;
+        padding: 3px 7px;
+        margin-top: 6px;
+      }
+      .badge.ver {
+        background: var(--ver-soft);
+        color: var(--ver);
+      }
+      .badge.user {
+        background: var(--user-soft);
+        color: var(--user);
+      }
+      .badge svg {
+        width: 14px;
+        height: 14px;
+      }
+      .keybox {
+        background: #eef4ff;
+        border-radius: 10px;
+        padding: 10px 12px;
+        font-size: 14px;
+        margin-top: 10px;
+      }
+
+      /* Food details: amount, unit, errors, nutrition table */
+      .dt-name {
+        font-size: 20px;
+        font-weight: 700;
+        margin: 0;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        align-items: flex-end;
+        margin-top: 12px;
+      }
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        flex: 1;
+        min-width: 0;
+      }
+      .field label {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--muted);
+      }
+      .field input,
+      .field select {
+        border: 1.5px solid var(--line);
+        border-radius: 10px;
+        padding: 11px 12px;
+        font-size: 17px;
+        background: #fff;
+        min-height: 46px;
+        width: 100%;
+      }
+      .field input:focus,
+      .field select:focus {
+        border-color: var(--brand);
+        outline: 0;
+      }
+      .field input[aria-invalid="true"] {
+        border-color: var(--danger);
+      }
+      .err {
+        color: var(--danger);
+        font-size: 14px;
+        margin-top: 6px;
+        min-height: 20px;
+      }
+      .ntable {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 6px;
+        font-size: 15px;
+      }
+      .ntable td {
+        padding: 8px 2px;
+        border-bottom: 1px solid var(--line);
+      }
+      .ntable td:last-child {
+        text-align: right;
+        font-weight: 600;
+      }
+      .stickybar {
+        position: sticky;
+        bottom: -20px;
+        background: linear-gradient(transparent, var(--bg) 30%);
+        padding: 16px 0 6px;
+        margin-top: 8px;
+      }
+
+      /* Banner messages at the bottom ("Added to Dinner", Undo) */
+      .toast {
+        position: absolute;
+        left: 12px;
+        right: 12px;
+        bottom: 72px;
+        background: #16201b;
+        color: #fff;
+        border-radius: 12px;
+        padding: 12px 12px 12px 14px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+        z-index: 20;
+        font-size: 15px;
+      }
+      .toast .t {
+        flex: 1;
+      }
+      .toast button {
+        background: none;
+        border: 0;
+        color: #9fe0b8;
+        font-weight: 700;
+        padding: 8px;
+        min-height: 40px;
+      }
+      .toast .x {
+        color: #fff;
+        opacity: 0.8;
+      }
+
+      /* Bottom sheet dialog and other screens */
+      .scrim {
+        position: absolute;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.4);
+        display: flex;
+        align-items: flex-end;
+        z-index: 30;
+      }
+      .sheet {
+        background: #fff;
+        width: 100%;
+        border-radius: 18px 18px 0 0;
+        padding: 18px 16px calc(16px + env(safe-area-inset-bottom));
+      }
+      .sheet h3 {
+        margin: 0 0 6px;
+        font-size: 18px;
+      }
+      .sheet .acts {
+        display: flex;
+        gap: 10px;
+        margin-top: 16px;
+      }
+      .sheet .acts .btn {
+        flex: 1;
+      }
+      .list-btn {
+        width: 100%;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        background: #fff;
+        border: 0;
+        border-bottom: 1px solid var(--line);
+        padding: 14px 4px;
+        text-align: left;
+        font-size: 16px;
+        min-height: 52px;
+      }
+      .list-btn:last-child {
+        border-bottom: 0;
+      }
+      .tag {
+        font-size: 12px;
+        background: var(--bg);
+        border-radius: 6px;
+        padding: 3px 7px;
+        color: var(--muted);
+      }
+      .ud {
+        text-align: center;
+        padding: 40px 16px;
+      }
+      .ud svg {
+        width: 56px;
+        height: 56px;
+        color: var(--muted);
+      }
+      .testers {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 14px;
+        color: var(--muted);
+        margin: 4px 2px;
+      }
+      .testers .chip {
+        min-width: 44px;
+        min-height: 40px;
+      }
+      .disclaimer {
+        font-size: 12px;
+        color: var(--muted);
+        text-align: center;
+        margin-top: 16px;
+      }
+      .sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+      }
+      .goal-row {
+        display: grid;
+        grid-template-columns: 1fr auto auto auto;
+        gap: 6px 12px;
+        align-items: center;
+        font-size: 15px;
+      }
+      .goal-row .h {
+        font-size: 12px;
+        color: var(--muted);
+        font-weight: 600;
+      }
+      .goal-row .num {
+        text-align: right;
+      }
+      .goal-row .left {
+        text-align: right;
+        font-weight: 700;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- The app shell. JavaScript fills in the top bar, the main area and the tabs. -->
+    <div class="phone" id="phone">
+      <header class="bar" id="bar"></header>
+      <main id="main" tabindex="-1"></main>
+      <nav class="tabs" id="tabs" aria-label="Main"></nav>
+      <!-- Dialogs are drawn here -->
+      <div id="overlay"></div>
+      <!-- Hidden text that screen readers read out when something changes -->
+      <div class="sr" aria-live="polite" id="live"></div>
+    </div>
+    <script>
+      (function () {
+        "use strict";
+        /* ICONS
+         * Small SVG icons stored as strings so they can be dropped into HTML. */
+        var I = {
+          back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>',
+          left: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>',
+          right:
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>',
+          diary:
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h12a3 3 0 0 1 3 3v13H7a3 3 0 0 1-3-3z"/><path d="M8 9h7M8 13h7"/></svg>',
+          search:
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
+          prog: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
+          more: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
+          check:
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>',
+          user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 5-5 8-5s6.5 1 8 5"/></svg>',
+          tools:
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L3 17.8V21h3.2l6.3-6.3a4 4 0 0 0 5.2-5.4l-2.6 2.6-2.5-.6-.6-2.5z"/></svg>',
+        };
+        // Escapes text before it goes into HTML, so a food name like "<b>" shows as text.
+        function esc(s) {
+          return String(s).replace(/[&<>"']/g, function (c) {
+            return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+          });
+        }
+
+        function r0(n) {
+          return Math.round(n);
+        }
+
+        /* DATA
+         * Daily goals, meals and the food database (values per 100 g).
+         * All numbers are sample data based on Table 1 of A3. */
+        var GOALS = { kcal: 2200, p: 160, c: 250, f: 70, fib: 28, iron: 27 };
+        var MEALS = ["Breakfast", "Lunch", "Dinner", "Snacks"];
+        /* Each food: id, name, det (details shown under the name), src ("ver" =
+         * verified, "user" = added by a user), per (nutrition per 100 g),
+         * units ([unit name, grams in one unit]), def (default unit) and an
+         * optional serving key. */
+        var FOODS = [
+          {
+            id: "chk-ck",
+            name: "Chicken breast, cooked",
+            det: "Skinless, roasted, no seasoning",
+            src: "ver",
+            per: { kcal: 165, p: 31.1, c: 0, f: 3.33, fib: 0, iron: 1 },
+            units: [
+              ["g", 1],
+              ["oz", 28.35],
+              ["1 breast", 172],
+            ],
+            def: "g",
+          },
+          {
+            id: "chk-raw",
+            name: "Chicken breast, raw",
+            det: "Skinless, weigh before cooking",
+            src: "ver",
+            per: { kcal: 120, p: 22.5, c: 0, f: 2.6, fib: 0, iron: 0.4 },
+            units: [
+              ["g", 1],
+              ["oz", 28.35],
+            ],
+            def: "g",
+          },
+          {
+            id: "chk-grill",
+            name: "Grilled chicken, seasoned",
+            det: "Homemade, with oil and spices",
+            src: "user",
+            per: { kcal: 190, p: 29, c: 1.5, f: 7.5, fib: 0, iron: 1 },
+            units: [
+              ["1 piece", 120],
+              ["g", 1],
+            ],
+            def: "1 piece",
+          },
+          {
+            id: "chk-br",
+            name: "Chicken breast",
+            det: "No detail given",
+            src: "user",
+            per: { kcal: 150, p: 28, c: 0, f: 4, fib: 0, iron: 0.8 },
+            units: [["1 breast", 200]],
+            def: "1 breast",
+          },
+          {
+            id: "rice-ck",
+            name: "White rice, cooked",
+            det: "Long grain, boiled, no salt",
+            src: "ver",
+            per: { kcal: 130, p: 2.7, c: 28.2, f: 0.3, fib: 0.4, iron: 0.2 },
+            units: [
+              ["g", 1],
+              ["cup", 158],
+            ],
+            def: "g",
+          },
+          {
+            id: "rice-dry",
+            name: "White rice, uncooked",
+            det: "Long grain, dry weight",
+            src: "ver",
+            per: { kcal: 365, p: 7.1, c: 80, f: 0.7, fib: 1.3, iron: 0.8 },
+            units: [
+              ["g", 1],
+              ["cup", 185],
+            ],
+            def: "g",
+          },
+          {
+            id: "rice-u",
+            name: "Rice",
+            det: "No detail given",
+            src: "user",
+            per: { kcal: 200, p: 4, c: 44, f: 0.5, fib: 0.6, iron: 0.3 },
+            units: [["cup", 160]],
+            def: "cup",
+          },
+          {
+            id: "rice-st",
+            name: "Steamed rice",
+            det: "Restaurant bowl",
+            src: "user",
+            per: { kcal: 140, p: 2.6, c: 30, f: 0.3, fib: 0.3, iron: 0.2 },
+            units: [["1 bowl", 250]],
+            def: "1 bowl",
+          },
+          {
+            id: "len-v",
+            name: "Lentil soup",
+            det: "Homemade from recipe: lentils, carrot, onion, olive oil",
+            src: "ver",
+            per: { kcal: 73.5, p: 4.5, c: 12.2, f: 0.6, fib: 2.45, iron: 1.225 },
+            units: [
+              ["cup", 245],
+              ["g", 1],
+              ["serving", 245],
+            ],
+            def: "cup",
+            key: "1 serving = 1 cup = 245 g",
+          },
+          {
+            id: "len-can",
+            name: "Lentil soup, canned",
+            det: "Store brand, condensed, prepared with water",
+            src: "user",
+            per: { kcal: 130.6, p: 6, c: 20, f: 3, fib: 3, iron: 1.5 },
+            units: [
+              ["cup", 245],
+              ["serving", 245],
+            ],
+            def: "cup",
+            key: "1 serving = 1 cup = 245 g",
+          },
+          {
+            id: "len-home",
+            name: "Lentil soup, homemade",
+            det: "No ingredients listed",
+            src: "user",
+            per: { kcal: 30, p: 2, c: 5, f: 0.3, fib: 1, iron: 0.5 },
+            units: [["1 bowl", 300]],
+            def: "1 bowl",
+          },
+          {
+            id: "oat-ck",
+            name: "Oatmeal, cooked",
+            det: "Rolled oats made with water",
+            src: "ver",
+            per: { kcal: 71, p: 2.5, c: 12, f: 1.5, fib: 1.7, iron: 0.9 },
+            units: [
+              ["g", 1],
+              ["cup", 234],
+            ],
+            def: "g",
+          },
+          {
+            id: "oat-dry",
+            name: "Oats, rolled (dry)",
+            det: "Plain, uncooked",
+            src: "ver",
+            per: { kcal: 379, p: 13.2, c: 67.7, f: 6.5, fib: 10.1, iron: 4.3 },
+            units: [
+              ["g", 1],
+              ["cup", 81],
+            ],
+            def: "g",
+          },
+          {
+            id: "banana",
+            name: "Banana",
+            det: "Raw",
+            src: "ver",
+            per: { kcal: 89, p: 1.1, c: 22.8, f: 0.3, fib: 2.6, iron: 0.3 },
+            units: [
+              ["medium", 118],
+              ["g", 1],
+            ],
+            def: "medium",
+          },
+          {
+            id: "egg",
+            name: "Egg, whole, large",
+            det: "Boiled or poached",
+            src: "ver",
+            per: { kcal: 143, p: 12.6, c: 0.7, f: 9.5, fib: 0, iron: 1.8 },
+            units: [
+              ["large", 50],
+              ["g", 1],
+            ],
+            def: "large",
+          },
+          {
+            id: "yog",
+            name: "Greek yogurt, plain",
+            det: "2% milk fat",
+            src: "ver",
+            per: { kcal: 73, p: 9.9, c: 3.9, f: 1.9, fib: 0, iron: 0.1 },
+            units: [
+              ["g", 1],
+              ["cup", 245],
+            ],
+            def: "g",
+          },
+          {
+            id: "apple",
+            name: "Apple",
+            det: "Raw, with skin",
+            src: "ver",
+            per: { kcal: 52, p: 0.3, c: 13.8, f: 0.2, fib: 2.4, iron: 0.1 },
+            units: [
+              ["medium", 182],
+              ["g", 1],
+            ],
+            def: "medium",
+          },
+          {
+            id: "milk",
+            name: "Milk, 2%",
+            det: "Cow’s milk",
+            src: "ver",
+            per: { kcal: 50, p: 3.3, c: 4.8, f: 2, fib: 0, iron: 0 },
+            units: [
+              ["cup", 244],
+              ["g", 1],
+            ],
+            def: "cup",
+          },
+        ];
+        function food(id) {
+          for (var i = 0; i < FOODS.length; i++) if (FOODS[i].id === id) return FOODS[i];
+          return null;
+        }
+
+        var uid = 0;
+        // Makes one diary entry. Each entry gets a unique id (uid) so it can be edited or removed.
+        function item(name, sub, n, foodId) {
+          uid++;
+          return { uid: "i" + uid, name: name, sub: sub, n: n, foodId: foodId || null };
+        }
+
+        function nut(k, p, c, f, fib, iron) {
+          return { kcal: k, p: p, c: c, f: f, fib: fib, iron: iron };
+        }
+
+        /* Works out the nutrition for an amount of a food.
+         * Converts the unit to grams, then scales the per-100 g values. */
+        function calc(f, amount, unit) {
+          var g = 0;
+          f.units.forEach(function (u) {
+            if (u[0] === unit) g = u[1] * amount;
+          });
+          var m = g / 100,
+            o = {};
+          ["kcal", "p", "c", "f", "fib", "iron"].forEach(function (k) {
+            o[k] = f.per[k] * m;
+          });
+          o.g = g;
+          return o;
+        }
+
+        function roundN(n) {
+          return {
+            kcal: r0(n.kcal),
+            p: r0(n.p),
+            c: r0(n.c),
+            f: r0(n.f),
+            fib: r0(n.fib),
+            iron: r0(n.iron),
+          };
+        }
+
+        // Builds the starting diary for a task (1, 2 or 3), so testers can repeat it.
+
+        function startState(task) {
+          var s = {
+            day: { Breakfast: [], Lunch: [], Dinner: [], Snacks: [] },
+            removed: [],
+            task: task,
+          };
+          if (task === 1) {
+            s.day.Breakfast = [
+              item("Eggs, whole, large", "3 large", nut(215, 19, 1, 15, 0, 2), "egg"),
+              item("Oats, rolled (dry)", "60 g", nut(228, 8, 40, 4, 6, 3), "oat-dry"),
+            ];
+            s.day.Lunch = [
+              item("Chicken wrap", "1 wrap", nut(470, 31, 55, 14, 5, 4)),
+              item("Greek yogurt, plain", "170 g", nut(242, 12, 44, 2, 3, 2), "yog"),
+            ];
+          } else if (task === 2) {
+            s.day.Breakfast = [
+              item("Bran cereal", "1 cup", nut(226, 6, 46, 2, 10, 8)),
+              item("Milk, 2%", "1 cup", nut(122, 8, 12, 8, 0, 1), "milk"),
+            ];
+          } else {
+            s.day.Breakfast = [item("Banana", "1 medium", nut(105, 1, 27, 0, 3, 0), "banana")];
+            s.removed = [
+              {
+                it: item("Oatmeal, cooked", "40 g", nut(28, 1, 5, 1, 1, 0), "oat-ck"),
+                meal: "Breakfast",
+                time: "8:12 am",
+              },
+            ];
+          }
+          return s;
+        }
+
+        /* STATE
+         * S   = the day being logged (foods in each meal + removed foods)
+         * nav = which screens are open, newest last (used by Back)
+         * ui  = small settings for the current screen (search text, filter...) */
+        var S = startState(1); // start on Task 1
+        var nav = { stack: [{ v: "diary" }] };
+        var ui = {
+          query: "",
+          verOnly: false,
+          meal: "Dinner",
+          lastAdded: null,
+          toastTimer: null,
+          open: {},
+        };
+
+        function totals() {
+          var t = { kcal: 0, p: 0, c: 0, f: 0, fib: 0, iron: 0 };
+          MEALS.forEach(function (m) {
+            S.day[m].forEach(function (it) {
+              for (var k in t) t[k] += it.n[k];
+            });
+          });
+          return t;
+        }
+
+        function mealKcal(m) {
+          var k = 0;
+          S.day[m].forEach(function (it) {
+            k += it.n.kcal;
+          });
+          return k;
+        }
+
+        /* RENDERING HELPERS
+         * Shared pieces: top bar, bottom tabs, progress bars, screen switching. */
+        var $bar = document.getElementById("bar"),
+          $main = document.getElementById("main"),
+          $tabs = document.getElementById("tabs"),
+          $ov = document.getElementById("overlay"),
+          $live = document.getElementById("live");
+        function announce(t) {
+          $live.textContent = "";
+          setTimeout(function () {
+            $live.textContent = t;
+          }, 30);
+        }
+
+        function cur() {
+          return nav.stack[nav.stack.length - 1];
+        }
+
+        function go(v, opts) {
+          var o = opts || {};
+          o.v = v;
+          nav.stack.push(o);
+          render(true);
+        }
+
+        // Jumps to a main tab and clears the Back history.
+        function root(v) {
+          nav.stack = [{ v: v }];
+          render(true);
+        }
+
+        function back() {
+          if (nav.stack.length > 1) {
+            nav.stack.pop();
+            render(true);
+          }
+        }
+
+        // Which bottom tab should look selected for a given screen.
+        function tabOf(v) {
+          return {
+            diary: "diary",
+            search: "diary",
+            details: "diary",
+            custom: "diary",
+            edit: "diary",
+            progress: "progress",
+            more: "more",
+            ud: "more",
+          }[v];
+        }
+
+        function header(title, canBack, right) {
+          $bar.innerHTML =
+            (canBack
+              ? '<button class="iconbtn" data-act="back" aria-label="Back">' + I.back + "</button>"
+              : '<span class="spacer"></span>') +
+            "<h1>" +
+            esc(title) +
+            "</h1>" +
+            (right || '<span class="spacer"></span>');
+        }
+
+        function tabs(active) {
+          var t = [
+            ["diary", "Diary", I.diary],
+            ["progress", "Nutrition", I.prog],
+            ["more", "More", I.more],
+          ];
+          $tabs.innerHTML = t
+            .map(function (x) {
+              return (
+                '<button data-tab="' +
+                x[0] +
+                '"' +
+                (active === x[0] ? ' aria-current="page"' : "") +
+                ">" +
+                x[2] +
+                "<span>" +
+                x[1] +
+                "</span></button>"
+              );
+            })
+            .join("");
+        }
+
+        function bar(pct, color) {
+          var w = Math.max(0, Math.min(100, pct));
+          return (
+            '<div class="track" aria-hidden="true"><i style="width:' +
+            w +
+            "%;background:" +
+            color +
+            '"></i></div>'
+          );
+        }
+
+        // Redraws the current screen. Called after every change.
+
+        function render(scrollTop) {
+          var c = cur();
+          closeOverlay();
+          clearToast();
+          tabs(tabOf(c.v));
+          var fn = {
+            diary: vDiary,
+            search: vSearch,
+            details: vDetails,
+            custom: vCustom,
+            edit: vEdit,
+            progress: vProgress,
+            more: vMore,
+            ud: vUD,
+          }[c.v];
+          if (scrollTop) $main.scrollTop = 0;
+          fn(c);
+        }
+
+        /* SCREEN: FOOD DIARY (home)
+         * Progress card, one card per meal, Recently removed under each meal. */
+        function vDiary() {
+          header("Food Diary", false);
+          var t = totals();
+          var h =
+            '<div class="datebar"><span class="deco" aria-hidden="true">' +
+            I.left +
+            '</span><b>Today</b><span class="deco" aria-hidden="true">' +
+            I.right +
+            "</span></div>";
+          h +=
+            '<button class="cardbtn prog" data-act="progress" aria-label="Today, left to eat. Open nutrition summary"><div class="pg-top"><span>Left today</span><span class="pg-more">Summary ›</span></div><div class="pg-row">' +
+            mini("Calories", GOALS.kcal - t.kcal, "", (t.kcal / GOALS.kcal) * 100, "var(--brand)") +
+            mini("Protein", GOALS.p - t.p, "g", (t.p / GOALS.p) * 100, "var(--p)") +
+            mini("Carbs", GOALS.c - t.c, "g", (t.c / GOALS.c) * 100, "var(--c)") +
+            mini("Fat", GOALS.f - t.f, "g", (t.f / GOALS.f) * 100, "var(--f)") +
+            '</div><div class="pg-nut">My nutrients: Fibre <b>' +
+            r0(t.fib) +
+            "/" +
+            GOALS.fib +
+            " g</b> · Iron <b>" +
+            r0(t.iron) +
+            "/" +
+            GOALS.iron +
+            " mg</b></div></button>";
+          MEALS.forEach(function (m) {
+            h +=
+              '<section class="card" aria-labelledby="h-' +
+              m +
+              '"><div class="meal-h"><h2 id="h-' +
+              m +
+              '">' +
+              m +
+              (S.day[m].length ? '<span class="kcal">' + r0(mealKcal(m)) + " cal</span>" : "") +
+              '</h2><button class="add" data-add="' +
+              m +
+              '" aria-label="Add food to ' +
+              m +
+              '">+ Add food</button></div>';
+            if (!S.day[m].length) h += '<div class="empty">Nothing logged yet</div>';
+            S.day[m].forEach(function (it) {
+              h +=
+                '<button class="item' +
+                (ui.lastAdded === it.uid ? " new" : "") +
+                '" data-edit="' +
+                it.uid +
+                '"><span><span class="nm">' +
+                esc(it.name) +
+                '</span><br><span class="sub">' +
+                esc(it.sub) +
+                '</span></span><span class="cal">' +
+                r0(it.n.kcal) +
+                " cal</span></button>";
+            });
+            var rm = [];
+            S.removed.forEach(function (r, i) {
+              if (r.meal === m) rm.push([r, i]);
+            });
+            if (rm.length) {
+              var open = ui.open[m] !== false;
+              h +=
+                '<div class="rr"><button class="rr-toggle" data-rr="' +
+                m +
+                '" aria-expanded="' +
+                open +
+                '">Recently removed (' +
+                rm.length +
+                ') <span aria-hidden="true">' +
+                (open ? "\u25B4" : "\u25BE") +
+                "</span></button>";
+              if (open)
+                rm.forEach(function (x) {
+                  h += remRow(x[0], x[1]);
+                });
+              h += "</div>";
+            }
+            h += "</section>";
+          });
+          $main.innerHTML = h;
+          if (ui.lastAdded) {
+            var nw = $main.querySelector(".item.new");
+            if (nw)
+              setTimeout(function () {
+                $main.scrollTop = Math.max(0, nw.offsetTop - $main.clientHeight / 2);
+              }, 0);
+          }
+          ui.lastAdded = null;
+        }
+
+        function remRow(r, i) {
+          return (
+            '<div class="removed"><span><b>' +
+            esc(r.it.name) +
+            "</b>, " +
+            esc(r.it.sub) +
+            " \u00b7 removed " +
+            esc(r.time) +
+            '</span><button class="restore" data-restore="' +
+            i +
+            '" aria-label="Restore ' +
+            esc(r.it.name) +
+            " to " +
+            r.meal +
+            '">Restore</button></div>'
+          );
+        }
+
+        // One column of the progress card (e.g. "Protein 31 g").
+        function mini(lbl, left, u, pct, color) {
+          var over = left < 0;
+          return (
+            '<div class="mini"><div class="lbl">' +
+            lbl +
+            '</div><div class="val' +
+            (over ? " over" : "") +
+            '">' +
+            r0(Math.abs(left)) +
+            (u ? "<small> " + u + "</small>" : "") +
+            (over ? "<small> over</small>" : "") +
+            "</div>" +
+            bar(pct, color) +
+            "</div>"
+          );
+        }
+
+        /* SCREEN: ADD FOOD (search)
+         * Removed foods first, then Verified and Added-by-users groups. */
+        // Draws the search box once; results() fills in the list below it.
+        function vSearch(c) {
+          if (c.meal) ui.meal = c.meal;
+          header("Add to " + ui.meal, true);
+          var h = "";
+          h +=
+            '<div class="searchbox">' +
+            I.search +
+            '<label class="sr" for="q">Search foods</label><input id="q" type="search" placeholder="Search foods, e.g. chicken breast" autocomplete="off" value="' +
+            esc(ui.query) +
+            '"></div>';
+          h +=
+            '<div class="chips"><button class="chip" id="veronly" aria-pressed="' +
+            (ui.verOnly ? "true" : "false") +
+            '">✓ Verified only</button></div>';
+          h += '<div id="results"></div>';
+          $main.innerHTML = h;
+          var q = document.getElementById("q");
+          q.addEventListener("input", function () {
+            ui.query = q.value;
+            results();
+          });
+          document.getElementById("veronly").addEventListener("click", function (e) {
+            ui.verOnly = !ui.verOnly;
+            e.currentTarget.setAttribute("aria-pressed", ui.verOnly);
+            results();
+          });
+          results();
+        }
+
+        // Fills the search results. Runs again on every keystroke and filter change.
+        function results() {
+          var el = document.getElementById("results");
+          if (!el) return;
+          var q = ui.query.trim().toLowerCase(),
+            h = "";
+          var rem = [];
+          S.removed.forEach(function (r, i) {
+            if (
+              r.meal === ui.meal &&
+              (!q ||
+                r.it.name.toLowerCase().indexOf(q) >= 0 ||
+                q.indexOf(r.it.name.toLowerCase().split(",")[0]) >= 0)
+            )
+              rem.push([r, i]);
+          });
+          if (rem.length) {
+            var so = ui.srOpen !== false;
+            h +=
+              '<button class="section-t sr-toggle" id="srt" aria-expanded="' +
+              so +
+              '">Removed from ' +
+              esc(ui.meal) +
+              " today (" +
+              rem.length +
+              ') <span aria-hidden="true">' +
+              (so ? "\u25B4" : "\u25BE") +
+              "</span></button>";
+            if (so)
+              rem.forEach(function (x) {
+                h += remRow(x[0], x[1]).replace(
+                  'class="removed"',
+                  'class="removed" style="margin-top:0;margin-bottom:8px"',
+                );
+              });
+          }
+          if (!q) {
+            h += '<div class="section-t">Recent foods</div>';
+            ["banana", "yog", "egg", "apple"].forEach(function (id) {
+              h += resBtn(food(id));
+            });
+            h +=
+              '<p class="small" style="margin:12px 2px">Type a food above to search all foods.</p>';
+          } else {
+            var words = q.split(/\s+/).filter(Boolean);
+            var list = FOODS.filter(function (f) {
+              var n = (f.name + " " + f.det).toLowerCase();
+              return words.every(function (w) {
+                return n.indexOf(w) >= 0 || n.indexOf(w.replace(/s$/, "")) >= 0;
+              });
+            });
+            var ver = list.filter(function (f) {
+                return f.src === "ver";
+              }),
+              usr = list.filter(function (f) {
+                return f.src === "user";
+              });
+            if (ver.length) {
+              h += '<div class="section-t">Verified by MyFitnessPal</div>';
+              ver.forEach(function (f) {
+                h += resBtn(f);
+              });
+            }
+            if (!ui.verOnly && usr.length) {
+              h += '<div class="section-t">Added by users</div>';
+              usr.forEach(function (f) {
+                h += resBtn(f);
+              });
+            }
+            if (ui.verOnly && usr.length) {
+              h +=
+                '<p class="small" style="margin:6px 2px">' +
+                usr.length +
+                " entr" +
+                (usr.length > 1 ? "ies" : "y") +
+                ' added by users hidden. <button class="link" id="showall">Show all</button></p>';
+            }
+            if (!list.length) {
+              h +=
+                '<div class="card" style="text-align:center"><b>No foods match “' +
+                esc(ui.query) +
+                '”</b><p class="small">Check the spelling, or add it yourself.</p></div>';
+            }
+          }
+          h +=
+            '<button class="btn ghost block" data-act="custom" style="margin-top:12px">Can’t find it? Create a custom food</button>';
+          el.innerHTML = h;
+          var st = document.getElementById("srt");
+          if (st)
+            st.addEventListener("click", function () {
+              ui.srOpen = ui.srOpen === false;
+              results();
+            });
+          var sa = document.getElementById("showall");
+          if (sa)
+            sa.addEventListener("click", function () {
+              ui.verOnly = false;
+              document.getElementById("veronly").setAttribute("aria-pressed", "false");
+              results();
+            });
+        }
+
+        function badge(src) {
+          return src === "ver"
+            ? '<span class="badge ver">' + I.check + " Verified by MyFitnessPal</span>"
+            : '<span class="badge user">' + I.user + " Added by a user</span>";
+        }
+
+        function resBtn(f) {
+          var u = f.units.filter(function (x) {
+            return x[0] === f.def;
+          })[0];
+          var n = calc(f, 1, u[0]);
+          var unitTxt = u[0] === "g" ? "per 100 g" : /^\d/.test(u[0]) ? u[0] : "1 " + u[0];
+          var kc = u[0] === "g" ? r0(f.per.kcal) : r0(n.kcal);
+          return (
+            '<button class="res" data-food="' +
+            f.id +
+            '"><span class="main"><span class="nm">' +
+            esc(f.name) +
+            '</span><div class="det">' +
+            esc(f.det) +
+            " · " +
+            esc(unitTxt) +
+            "</div>" +
+            badge(f.src) +
+            '</span><span class="cal">' +
+            kc +
+            " cal</span></button>"
+          );
+        }
+
+        /* SCREEN: FOOD DETAILS
+         * Amount + unit, serving key, live nutrition, input checking, Save. */
+        function vDetails(c) {
+          var f = food(c.food);
+          header("Food details", true);
+          var unit = c.unit || f.def,
+            amt = c.amount != null ? c.amount : "";
+          var keyTxt =
+            f.key ||
+            f.units
+              .filter(function (u) {
+                return u[0] !== "g";
+              })
+              .map(function (u) {
+                return (/^\d/.test(u[0]) ? u[0] : "1 " + u[0]) + " = " + u[1] + " g";
+              })
+              .join(" · ");
+          var h =
+            '<div class="card"><p class="dt-name">' +
+            esc(f.name) +
+            '</p><div class="small">' +
+            esc(f.det) +
+            "</div>" +
+            badge(f.src) +
+            (f.src === "user"
+              ? '<p class="small" style="margin:8px 0 0">Added by another user and not checked. Values may be inaccurate.</p>'
+              : "") +
+            '<div class="row"><div class="field" style="flex:1.2"><label for="amt">Amount</label><input id="amt" inputmode="decimal" autocomplete="off" placeholder="e.g. ' +
+            (unit === "g" ? "180" : "1") +
+            '" value="' +
+            esc(amt) +
+            '" aria-describedby="amt-err"></div>' +
+            '<div class="field"><label for="unit">Unit</label><select id="unit">' +
+            f.units
+              .map(function (u) {
+                return (
+                  '<option value="' +
+                  esc(u[0]) +
+                  '"' +
+                  (u[0] === unit ? " selected" : "") +
+                  ">" +
+                  esc(u[0]) +
+                  "</option>"
+                );
+              })
+              .join("") +
+            "</select></div></div>" +
+            '<div class="err" id="amt-err" role="alert"></div>' +
+            (keyTxt ? '<div class="keybox"><b>Serving key:</b> ' + esc(keyTxt) + "</div>" : "") +
+            "</div>" +
+            '<div class="card"><div class="meal-h"><h2 id="nh">Nutrition for this amount</h2></div><table class="ntable" aria-labelledby="nh" id="ntab"></table></div>' +
+            '<div class="stickybar"><button class="btn primary block" id="save" disabled>Save to ' +
+            esc(ui.meal) +
+            "</button></div>";
+          $main.innerHTML = h;
+          var $a = document.getElementById("amt"),
+            $u = document.getElementById("unit"),
+            $s = document.getElementById("save");
+          function update() {
+            c.amount = $a.value;
+            c.unit = $u.value;
+            var v = validate($a.value, $u.value, f),
+              n;
+            document.getElementById("amt-err").textContent = v.err && $a.value !== "" ? v.err : "";
+            $a.setAttribute("aria-invalid", v.err && $a.value !== "" ? "true" : "false");
+            $s.disabled = !!v.err;
+            n = v.err ? null : roundN(calc(f, v.amount, $u.value));
+            var row = function (l, k, u) {
+              return "<tr><td>" + l + "</td><td>" + (n ? n[k] + " " + u : "—") + "</td></tr>";
+            };
+            document.getElementById("ntab").innerHTML =
+              row("Calories", "kcal", "") +
+              row("Protein", "p", "g") +
+              row("Carbohydrates", "c", "g") +
+              row("Fat", "f", "g") +
+              row("Fibre", "fib", "g") +
+              row("Iron", "iron", "mg") +
+              (n
+                ? ""
+                : '<tr><td colspan="2" class="small" style="text-align:left;font-weight:400">Enter an amount to see the values.</td></tr>');
+          }
+          $a.addEventListener("input", update);
+          $u.addEventListener("change", update);
+          $a.addEventListener("keydown", function (e) {
+            if (e.key === "Enter" && !$s.disabled) $s.click();
+          });
+          $s.addEventListener("click", function () {
+            var v = validate($a.value, $u.value, f);
+            if (v.err) return;
+            var n = roundN(calc(f, v.amount, $u.value));
+            var sub =
+              $u.value === "g"
+                ? fmt(v.amount) + " g"
+                : /^\d/.test($u.value)
+                  ? fmt(v.amount) + " × " + $u.value
+                  : fmt(v.amount) + " " + $u.value;
+            addItem(ui.meal, item(f.name, sub, n, f.id));
+          });
+          update();
+          if (amt === "")
+            setTimeout(function () {
+              try {
+                $a.focus();
+              } catch (e) {}
+            }, 50);
+        }
+
+        // Text under a diary entry, e.g. "180 g" or "1 × 1 breast".
+        function subText(a, u) {
+          return u === "g"
+            ? fmt(a) + " g"
+            : /^\d/.test(u)
+              ? fmt(a) + " \u00d7 " + u
+              : fmt(a) + " " + u;
+        }
+
+        function fmt(n) {
+          return (Math.round(n * 100) / 100).toString();
+        }
+
+        /* Checks the amount typed by the user.
+         * Returns {err: "message"} if it is empty, not a number, zero or
+         * negative, or over 3 kg; otherwise returns {amount: number}. */
+        function validate(raw, unit, f) {
+          var s = String(raw).trim().replace(",", ".");
+          if (s === "") return { err: "Enter an amount" };
+          if (!/^\d*\.?\d+$/.test(s))
+            return {
+              err: /^-/.test(s) ? "Amount can’t be negative" : "Use numbers only, e.g. 180",
+            };
+          var a = parseFloat(s);
+          if (!(a > 0)) return { err: "Amount must be more than 0" };
+          var g = 0;
+          f.units.forEach(function (u) {
+            if (u[0] === unit) g = u[1] * a;
+          });
+          if (g > 3000) return { err: "That’s over 3 kg. Check the amount and unit." };
+          return { amount: a };
+        }
+
+        /* Saves a food to a meal, goes back to the diary and shows the
+         * "Added to ..." banner with Undo. */
+        function addItem(meal, it) {
+          S.day[meal].push(it);
+          ui.lastAdded = it.uid;
+          ui.query = "";
+          nav.stack = [{ v: "diary" }];
+          render(true);
+          toast(
+            "✓ Added to " + meal + ": " + it.name + ", " + it.sub,
+            "Undo",
+            function () {
+              S.day[meal] = S.day[meal].filter(function (x) {
+                return x.uid !== it.uid;
+              });
+              render();
+              toast("Removed " + it.name, null, null, 3000);
+            },
+            6000,
+          );
+        }
+
+        /* SCREEN: CREATE A CUSTOM FOOD */
+        function vCustom() {
+          header("Create a custom food", true);
+          var h =
+            '<div class="card"><p class="small" style="margin-top:0">For foods you can’t find. Only you will see it, and it will be marked “My food”.</p>' +
+            fld("cname", "Food name", "text", "e.g. Mom’s lentil soup") +
+            '<div class="row">' +
+            fld("camt", "Amount (g)", "decimal", "e.g. 250") +
+            fld("ckcal", "Calories", "decimal", "e.g. 200") +
+            "</div>" +
+            '<div class="row">' +
+            fld("cp", "Protein (g)", "decimal", "0") +
+            fld("cc", "Carbs (g)", "decimal", "0") +
+            fld("cf", "Fat (g)", "decimal", "0") +
+            "</div>" +
+            '<div class="row">' +
+            fld("cfib", "Fibre (g)", "decimal", "0") +
+            fld("ciron", "Iron (mg)", "decimal", "0") +
+            "</div>" +
+            '<div class="err" id="cerr" role="alert"></div></div>' +
+            '<div class="stickybar"><button class="btn primary block" id="csave">Save to ' +
+            esc(ui.meal) +
+            "</button></div>";
+          $main.innerHTML = h;
+          document.getElementById("csave").addEventListener("click", function () {
+            var name = document.getElementById("cname").value.trim(),
+              e = "";
+            var num = function (id, req) {
+              var v = document.getElementById(id).value.trim();
+              if (v === "") return req ? NaN : 0;
+              return /^\d*\.?\d+$/.test(v) ? parseFloat(v) : NaN;
+            };
+            var a = num("camt", true),
+              k = num("ckcal", true),
+              p = num("cp"),
+              c = num("cc"),
+              f = num("cf"),
+              fib = num("cfib"),
+              ir = num("ciron");
+            if (!name) e = "Give the food a name.";
+            else if (!(a > 0)) e = "Enter the amount in grams (more than 0).";
+            else if (isNaN(k)) e = "Enter the calories (0 is allowed).";
+            else if ([p, c, f, fib, ir].some(isNaN))
+              e = "Nutrient values must be numbers. Leave a box empty for 0.";
+            document.getElementById("cerr").textContent = e;
+            if (e) return;
+            addItem(
+              ui.meal,
+              item(
+                name + " (My food)",
+                fmt(a) + " g",
+                roundN({ kcal: k, p: p, c: c, f: f, fib: fib, iron: ir }),
+              ),
+            );
+          });
+        }
+
+        function fld(id, l, mode, ph) {
+          return (
+            '<div class="field"><label for="' +
+            id +
+            '">' +
+            l +
+            '</label><input id="' +
+            id +
+            '" ' +
+            (mode === "decimal" ? 'inputmode="decimal"' : 'type="text"') +
+            ' placeholder="' +
+            esc(ph) +
+            '" autocomplete="off"></div>'
+          );
+        }
+
+        /* SCREEN: EDIT FOOD, plus remove and restore logic */
+        function findItem(uid) {
+          var r = null;
+          MEALS.forEach(function (m) {
+            S.day[m].forEach(function (it) {
+              if (it.uid === uid) r = { it: it, meal: m };
+            });
+          });
+          return r;
+        }
+
+        function vEdit(c) {
+          var x = findItem(c.uid);
+          if (!x) {
+            root("diary");
+            return;
+          }
+          header("Edit food", true);
+          var it = x.it,
+            f = it.foodId ? food(it.foodId) : null;
+          var h =
+            '<div class="card"><p class="dt-name">' +
+            esc(it.name) +
+            '</p><div class="small">' +
+            esc(x.meal) +
+            " · " +
+            esc(it.sub) +
+            " · " +
+            r0(it.n.kcal) +
+            " cal</div>" +
+            (f ? badge(f.src) : "") +
+            '<table class="ntable" style="margin-top:12px"><tr><td>Protein</td><td>' +
+            it.n.p +
+            " g</td></tr><tr><td>Carbohydrates</td><td>" +
+            it.n.c +
+            " g</td></tr><tr><td>Fat</td><td>" +
+            it.n.f +
+            " g</td></tr><tr><td>Fibre</td><td>" +
+            it.n.fib +
+            " g</td></tr><tr><td>Iron</td><td>" +
+            it.n.iron +
+            " mg</td></tr></table></div>" +
+            (f
+              ? '<div class="card"><div class="row" style="margin-top:0"><div class="field" style="flex:1.2"><label for="eamt">Amount</label><input id="eamt" inputmode="decimal" autocomplete="off" value="' +
+                (it.amt != null ? esc(it.amt) : "") +
+                '" placeholder="New amount" aria-describedby="eerr"></div><div class="field"><label for="eunit">Unit</label><select id="eunit">' +
+                f.units
+                  .map(function (u) {
+                    return (
+                      '<option value="' +
+                      esc(u[0]) +
+                      '"' +
+                      (u[0] === (it.unit || f.def) ? " selected" : "") +
+                      ">" +
+                      esc(u[0]) +
+                      "</option>"
+                    );
+                  })
+                  .join("") +
+                '</select></div></div><div class="err" id="eerr" role="alert"></div><button class="btn primary block" id="esave" disabled>Save changes</button></div>'
+              : "") +
+            '<button class="btn danger block" id="rm">Remove from ' +
+            esc(x.meal) +
+            "</button>" +
+            '<p class="small" style="text-align:center">You can restore it from \u201cRecently removed\u201d under ' +
+            esc(x.meal) +
+            ".</p>";
+          $main.innerHTML = h;
+          if (f) {
+            var $ea = document.getElementById("eamt"),
+              $eu = document.getElementById("eunit"),
+              $es = document.getElementById("esave");
+            var chk = function () {
+              var v = validate($ea.value, $eu.value, f);
+              document.getElementById("eerr").textContent = v.err && $ea.value !== "" ? v.err : "";
+              $ea.setAttribute("aria-invalid", v.err && $ea.value !== "" ? "true" : "false");
+              $es.disabled = !!v.err;
+              return v;
+            };
+            $ea.addEventListener("input", chk);
+            $eu.addEventListener("change", chk);
+            $es.addEventListener("click", function () {
+              var v = chk();
+              if (v.err) return;
+              it.n = roundN(calc(f, v.amount, $eu.value));
+              it.amt = v.amount;
+              it.unit = $eu.value;
+              it.sub = subText(v.amount, $eu.value);
+              ui.lastAdded = it.uid;
+              root("diary");
+              toast(
+                "\u2713 Updated " + it.name + " in " + x.meal + ": " + it.sub,
+                null,
+                null,
+                4000,
+              );
+            });
+            chk();
+          }
+          document.getElementById("rm").addEventListener("click", function () {
+            S.day[x.meal] = S.day[x.meal].filter(function (y) {
+              return y.uid !== it.uid;
+            });
+            var now = new Date(),
+              hh = now.getHours(),
+              mm = now.getMinutes();
+            var time =
+              (hh % 12 || 12) + ":" + (mm < 10 ? "0" : "") + mm + (hh < 12 ? " am" : " pm");
+            S.removed.unshift({ it: it, meal: x.meal, time: time });
+            ui.open[x.meal] = true;
+            root("diary");
+            toast(
+              it.name + " removed from " + x.meal,
+              "Undo",
+              function () {
+                restore(0, true);
+              },
+              0,
+            );
+          });
+        }
+
+        /* Puts a removed food back in its meal.
+         * If the same food is already there, asks first (prevents duplicates). */
+        function restore(i, quiet) {
+          var r = S.removed[i];
+          if (!r) return;
+          var dup = S.day[r.meal].some(function (y) {
+            return y.name === r.it.name;
+          });
+          function doIt() {
+            S.removed.splice(i, 1);
+            S.day[r.meal].push(r.it);
+            ui.lastAdded = r.it.uid;
+            nav.stack = [{ v: "diary" }];
+            render(true);
+            toast("✓ Restored to " + r.meal + ": " + r.it.name + ", " + r.it.sub, null, null, 5000);
+          }
+          if (dup && !quiet) {
+            sheet(
+              "<h3>" +
+                esc(r.it.name) +
+                " is already in " +
+                esc(r.meal) +
+                '</h3><p class="small">Restoring it will list it twice. Do you still want to restore it?</p><div class="acts"><button class="btn ghost" data-close>Keep one</button><button class="btn primary" id="dupyes">Restore anyway</button></div>',
+            );
+            document.getElementById("dupyes").addEventListener("click", function () {
+              closeOverlay();
+              doIt();
+            });
+          } else doIt();
+        }
+
+        /* SCREEN: NUTRITION TAB (full summary) */
+        function vProgress() {
+          header("Nutrition", nav.stack.length > 1);
+          var t = totals();
+          var rows = [
+            ["Calories", "kcal", "", GOALS.kcal, "#1F7A4D"],
+            ["Protein", "p", "g", GOALS.p, "var(--p)"],
+            ["Carbs", "c", "g", GOALS.c, "var(--c)"],
+            ["Fat", "f", "g", GOALS.f, "var(--f)"],
+          ];
+          var h =
+            '<section class="card" aria-labelledby="mn"><div class="meal-h"><h2 id="mn">My nutrients</h2></div>' +
+            '<div class="nutr" style="border:0;margin-top:6px;padding-top:0"><div class="pill"><span class="small">Fibre</span><b>' +
+            r0(t.fib) +
+            " of " +
+            GOALS.fib +
+            " g</b>" +
+            bar((t.fib / GOALS.fib) * 100, "#1F7A4D") +
+            '</div><div class="pill"><span class="small">Iron</span><b>' +
+            r0(t.iron) +
+            " of " +
+            GOALS.iron +
+            " mg</b>" +
+            bar((t.iron / GOALS.iron) * 100, "#1F7A4D") +
+            "</div></div></section>";
+          h +=
+            '<section class="card" aria-labelledby="mc"><h2 id="mc" style="font-size:17px;margin:0 0 10px">Today’s macros</h2><div class="goal-row"><span class="h">Nutrient</span><span class="h num">Eaten</span><span class="h num">Goal</span><span class="h num">Left</span>';
+          rows.forEach(function (r) {
+            var e = r0(t[r[1]]),
+              l = r[3] - e;
+            h +=
+              "<span>" +
+              r[0] +
+              '</span><span class="num">' +
+              e +
+              (r[2] ? " " + r[2] : "") +
+              '</span><span class="num">' +
+              r[3] +
+              (r[2] ? " " + r[2] : "") +
+              '</span><span class="left" style="color:' +
+              (l < 0 ? "var(--danger)" : "inherit") +
+              '">' +
+              (l < 0 ? "+" + -l + " over" : l + (r[2] ? " " + r[2] : "")) +
+              "</span>" +
+              '<span style="grid-column:1/-1">' +
+              bar((e / r[3]) * 100, r[4]) +
+              "</span>";
+          });
+          h += "</div></section>";
+          $main.innerHTML = h;
+        }
+
+        /* SCREEN: MORE TAB and "Under development" placeholder */
+        function vMore() {
+          header("More", false);
+          $main.innerHTML =
+            '<div class="card" style="padding:2px 12px">' +
+            ["Goals", "Recipes", "Settings", "Help"]
+              .map(function (x) {
+                return (
+                  '<button class="list-btn" data-ud="' +
+                  x +
+                  '">' +
+                  x +
+                  ' <span aria-hidden="true">›</span></button>'
+                );
+              })
+              .join("") +
+            '</div><div class="testers"><span>Testers: start task</span>' +
+            [1, 2, 3]
+              .map(function (n) {
+                return (
+                  '<button class="chip" data-task="' +
+                  n +
+                  '" aria-label="Start Task ' +
+                  n +
+                  '">' +
+                  n +
+                  "</button>"
+                );
+              })
+              .join("") +
+            "</div>" +
+            '<p class="disclaimer">Group 19 CPS613 student prototype. Not affiliated with MyFitnessPal. Sample data.</p>';
+        }
+
+        function vUD(c) {
+          header(c.title || "Coming soon", true);
+          $main.innerHTML =
+            '<div class="card ud">' +
+            I.tools +
+            '<h2 style="font-size:18px">' +
+            esc(c.title || "This feature") +
+            ' is under development</h2><p class="small">This part isn’t built in the prototype yet. Use Back to return.</p><button class="btn ghost" data-act="back">Back</button></div>';
+        }
+
+        /* OVERLAYS
+         * Banner messages (toasts) and the bottom-sheet dialog. */
+        /* Shows a banner message at the bottom, with an optional action button
+         * (e.g. Undo). ms = how long it stays; 0 means until dismissed. */
+        function toast(text, actLabel, actFn, ms) {
+          clearTimeout(ui.toastTimer);
+          var old = document.querySelector(".toast");
+          if (old) old.remove();
+          var d = document.createElement("div");
+          d.className = "toast";
+          d.setAttribute("role", "status");
+          d.innerHTML =
+            '<span class="t">' +
+            esc(text) +
+            "</span>" +
+            (actLabel ? '<button class="ta">' + esc(actLabel) + "</button>" : "") +
+            '<button class="x" aria-label="Dismiss">✕</button>';
+          document.getElementById("phone").appendChild(d);
+          announce(text);
+          if (actLabel)
+            d.querySelector(".ta").addEventListener("click", function () {
+              d.remove();
+              actFn();
+            });
+          d.querySelector(".x").addEventListener("click", function () {
+            d.remove();
+          });
+          if (ms)
+            ui.toastTimer = setTimeout(function () {
+              if (d.parentNode) d.remove();
+            }, ms);
+        }
+
+        function sheet(html) {
+          $ov.innerHTML =
+            '<div class="scrim" id="scrim"><div class="sheet" role="dialog" aria-modal="true">' +
+            html +
+            "</div></div>";
+          var b = $ov.querySelector("button");
+          if (b) b.focus();
+        }
+
+        function closeOverlay() {
+          $ov.innerHTML = "";
+        }
+
+        function clearToast() {
+          clearTimeout(ui.toastTimer);
+          var t = document.querySelector(".toast");
+          if (t) t.remove();
+        }
+
+        /* EVENTS
+         * One click listener for the whole phone. Each button carries a
+         * data-* attribute (data-add, data-food, data-restore...) that says
+         * what it does, so new buttons need no listener of their own. */
+        document.getElementById("phone").addEventListener("click", function (e) {
+          var t = e.target.closest("button");
+          if (e.target.id === "scrim") {
+            closeOverlay();
+            return;
+          }
+          if (!t) return;
+          if (t.hasAttribute("data-close")) {
+            closeOverlay();
+            return;
+          }
+          var a = t.getAttribute("data-act");
+          if (a === "back") {
+            back();
+            return;
+          }
+          if (a === "progress") {
+            go("progress");
+            return;
+          }
+          if (a === "custom") {
+            go("custom");
+            return;
+          }
+          if (t.hasAttribute("data-tab")) {
+            var v = t.getAttribute("data-tab");
+            root(v);
+            return;
+          }
+          if (t.hasAttribute("data-add")) {
+            ui.meal = t.getAttribute("data-add");
+            ui.query = "";
+            go("search", { meal: ui.meal });
+            return;
+          }
+          if (t.hasAttribute("data-food")) {
+            go("details", { food: t.getAttribute("data-food") });
+            return;
+          }
+          if (t.hasAttribute("data-edit")) {
+            go("edit", { uid: t.getAttribute("data-edit") });
+            return;
+          }
+          if (t.hasAttribute("data-restore")) {
+            var tt = document.querySelector(".toast");
+            if (tt) tt.remove();
+            restore(parseInt(t.getAttribute("data-restore"), 10));
+            return;
+          }
+          if (t.hasAttribute("data-rr")) {
+            var m = t.getAttribute("data-rr");
+            ui.open[m] = ui.open[m] === false;
+            var y = $main.scrollTop;
+            render();
+            $main.scrollTop = y;
+            return;
+          }
+          if (t.hasAttribute("data-ud")) {
+            go("ud", { title: t.getAttribute("data-ud") });
+            return;
+          }
+          if (t.hasAttribute("data-task")) {
+            var n = parseInt(t.getAttribute("data-task"), 10);
+            S = startState(n);
+            ui.query = "";
+            ui.verOnly = false;
+            ui.meal = ["", "Dinner", "Lunch", "Breakfast"][n];
+            root("diary");
+            toast("Task " + n + " start loaded", null, null, 2500);
+            return;
+          }
+        });
+        document.addEventListener("keydown", function (e) {
+          if (e.key === "Escape" && $ov.innerHTML) {
+            closeOverlay();
+          }
+        });
+        render(true);
+      })();
+    </script>
+  </body>
+</html>
